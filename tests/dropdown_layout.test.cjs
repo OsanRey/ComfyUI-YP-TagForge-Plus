@@ -27,9 +27,39 @@ assert.equal(scroll.left, 120);
 const updates = [];
 context.mk_name = x => x;
 context.TagCompleter = { updateSetting: (...args) => updates.push(args) };
+const values = new Map([['Comfy.Locale', 'ru-RU']]);
+context.app = { ui: { settings: { getSettingValue: key => values.get(key) } } };
+context.api_get = async route => ({ get_main_files: ['danbooru_e621_merged.csv'],
+    get_extra_files: ['extra.csv'], get_translate_files: ['None', 'Ru_translated.csv'] })[route];
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/locale.js'), 'utf8')
+    .replace(/^import .*;\s*/gm, '').replace(/export /g, ''), context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/settings.js'), 'utf8').replace(/^import .*;\s*/gm, '').replace(/export /g, '')
     + '\nglobalThis.definitions = settings;', context);
 context.definitions.dropdownWidth.onChange(880);
 assert.equal(context.definitions.dropdownMaxHeight, undefined, 'remove the pixel-height setting');
 assert.deepEqual(updates, [['dropdownWidth', 880]]);
-console.log('Popup size settings, height budget, short lists, scrolling and screen-edge placement: passed');
+
+(async () => {
+    const settings = context.definitions;
+    const registered = settings.getList();
+    assert.ok(registered.includes(settings.language));
+    assert.deepEqual(Array.from(settings.language.options, option => option.value), ['en', 'ru']);
+    assert.equal(settings.language.defaultValue(), 'ru');
+    await settings.load();
+    assert.equal(settings.translateFile.defaultValue, 'Ru_translated.csv');
+    assert.equal(settings.language.name, 'Язык интерфейса');
+    assert.equal(settings.dropdownWidth.category[1], 'Размер окна');
+    assert.equal(settings.delimiter.options()[0].text, 'Запятая (,)');
+    assert.equal(settings.translateFile.options()[0].text, 'Нет');
+
+    values.set(settings.language.id, 'en');
+    assert.equal(settings.language.name, 'Interface language');
+    assert.equal(settings.dropdownWidth.category[1], 'Popup size');
+    assert.equal(settings.delimiter.options()[0].text, 'Comma (,)');
+    assert.equal(settings.translateFile.options()[0].text, 'None');
+    assert.equal(settings.translateFile.options()[0].value, 'None');
+    assert.equal(settings.translateFile.defaultValue, 'Ru_translated.csv');
+    values.set(settings.language.id, 'ru');
+    assert.equal(settings.language.name, 'Язык интерфейса');
+    console.log('Popup layout and live language switching: passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import time
 import types
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).parents[1]
@@ -13,6 +14,8 @@ sys.modules[package.__name__] = package
 
 folder_paths = types.ModuleType("folder_paths")
 folder_paths.get_filename_list = lambda _: []
+test_user = tempfile.TemporaryDirectory()
+folder_paths.get_user_directory = lambda: test_user.name
 folder_paths.get_folder_paths = lambda _: []
 sys.modules["folder_paths"] = folder_paths
 routes = {}
@@ -78,17 +81,28 @@ async def main():
         dictionary = Path(directory) / "test.csv"
         dictionary.write_text("oversized_clothes,old\n", encoding="utf-8")
         with patch.object(endpoints.paths, "translate_dir", Path(directory)):
-            manager.translate_filename = "test.csv"
-            response = await endpoints.save_translation(Request({"tag": "oversized_clothes", "translation": "просторная одежда"}))
+            await endpoints.load_translate(Request({"filename": "test.csv"}))
+            assert (await endpoints.load_main(Request({"filename": "absent.csv"}))).status == 400
+            assert manager.main_filename == "danbooru_e621_merged.csv"
+            assert (await endpoints.search(Request({"term": None}))).status == 400
+            assert (await endpoints.save_translation(Request({"dictionary": "wrong.csv", "tag": "shirt", "translation": "x"}))).status == 409
+            response = await endpoints.save_translation(Request({"dictionary": "test.csv", "tag": "oversized_clothes", "translation": "просторная одежда"}))
             assert response.status == 200
             assert any(row["value"] == "oversized_clothes" for row in manager.search("просторная", []))
             response = await related.related(Request({"tag": "oversized_shirt"}))
             assert json.loads(response.text)["results"][0]["translate"] == "просторная одежда"
             await endpoints.load_translate(Request({"filename": "test.csv"}))
             assert any(row["value"] == "oversized_clothes" for row in manager.search("просторная", []))
-            manager.translate_filename = "../test.csv"
-            response = await endpoints.save_translation(Request({"tag": "shirt", "translation": "x"}))
-            assert response.status == 400
+            assert dictionary.read_text(encoding="utf-8") == "oversized_clothes,old\n"
+            await endpoints.load_main(Request({"filename": "danbooru.csv"}))
+            assert any(row["value"] == "oversized_clothes" for row in manager.search("просторная", []))
+            assert "просторная" in (await endpoints.export_translations(Request({}))).text
+            await endpoints.load_translate(Request({"filename": "None"}))
+            await endpoints.load_translate(Request({"filename": "test.csv"}))
+            assert any(row["value"] == "oversized_clothes" for row in manager.search("просторная", []))
+            restored = await endpoints.save_translation(Request({"dictionary": "test.csv", "tag": "oversized_clothes",
+                                                                  "translation": "", "reset": True}))
+            assert json.loads(restored.text)["translation"] == "old"
             manager.translate_filename = "None"
             response = await endpoints.save_translation(Request({"tag": "shirt", "translation": "x"}))
             assert response.status == 400
@@ -99,6 +113,8 @@ async def main():
 # socketpair. Drive these in-memory route coroutines directly instead.
 async def inline(function, *args):
     return function(*args)
+worker_run = endpoints.catalog_worker.run
+endpoints.catalog_worker.run = inline
 related.asyncio.to_thread = inline
 coroutine = main()
 try:
@@ -107,3 +123,19 @@ except StopIteration:
     pass
 else:
     raise AssertionError("Unexpected external await in in-memory smoke test")
+
+endpoints.catalog_worker.run = worker_run
+
+async def check_worker():
+    started = time.monotonic()
+    task = asyncio.create_task(endpoints.load_main(Request({"filename": "danbooru.csv"})))
+    await asyncio.sleep(0.01)
+    assert not task.done(), "cold load should yield to the server loop"
+    first_tick = time.monotonic() - started
+    assert (await task).status == 200
+    print(f"Cold main CSV load: {time.monotonic()-started:.2f} s; first event-loop tick: {first_tick:.3f} s")
+    assert (await endpoints.search(Request({"term": "solo"}))).status == 200
+    await worker_run(manager.close)
+
+asyncio.run(check_worker())
+test_user.cleanup()

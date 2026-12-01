@@ -14,6 +14,18 @@ import yaml
 from . import paths
 
 
+def walk_unique(directory):
+    seen = set()
+    for root, dirs, files in os.walk(directory, followlinks=True):
+        identity = os.path.normcase(os.path.realpath(root))
+        if identity in seen:
+            dirs.clear()
+            continue
+        seen.add(identity)
+        dirs.sort()
+        yield root, dirs, files
+
+
 def get_wildcard_dirs() -> List[str]:
     dirs = [
         paths.wildcards_dir,
@@ -162,7 +174,7 @@ class WildcardLoader:
 
     @classmethod
     def _scan_directory(cls, directory: Path):
-        for root, dirnames, filenames in os.walk(directory, followlinks=True):
+        for root, dirnames, filenames in walk_unique(directory):
             dirnames.sort()
             for filename in sorted(filenames):
                 file_path = Path(root) / filename
@@ -235,7 +247,7 @@ class WildcardLoader:
     def _calculate_size(directories: List[str], limit: int) -> int:
         total = 0
         for directory in directories:
-            for root, _, filenames in os.walk(directory, followlinks=True):
+            for root, _, filenames in walk_unique(directory):
                 for filename in filenames:
                     if Path(filename).suffix.lower() in {".txt", ".yaml", ".yml"}:
                         try:

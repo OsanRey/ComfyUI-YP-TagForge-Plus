@@ -2,6 +2,7 @@ import { app } from "../../scripts/app.js";
 import { TagCompleter } from "./completer/tag_completer.js";
 import { api_post, mk_name, mkEl } from "./utils.js";
 import { tagAtCursor, promptTagSet, applyTextareaText } from "./prompt_format.js";
+import { localize } from "./locale.js";
 
 const option = (key, fallback) => app.ui.settings.getSettingValue(mk_name(key), fallback);
 
@@ -10,10 +11,10 @@ export class PlusCompleter extends TagCompleter {
         const links = matchedTags.map(matchedTag => mkEl("a.yp-tagforge-plus-source-link", {
             textContent: matchedTag === tag || matchedTags.length > 1 ? `📖 ${matchedTag}` : `📖 ${tag} → ${matchedTag}`,
             href: `https://danbooru.donmai.us/wiki_pages/${encodeURIComponent(matchedTag)}`,
-            target: "_blank", rel: "noopener noreferrer", title: "Открыть тег на Danbooru",
+            target: "_blank", rel: "noopener noreferrer", title: localize("Open tag on Danbooru", "Открыть тег на Danbooru"),
             onclick: event => event.stopPropagation(),
         }));
-        const parts = [mkEl("span", { textContent: "Связанные с:" })];
+        const parts = [mkEl("span", { textContent: localize("Tags related to:", "Теги, связанные с:") })];
         if (matchedTags.length > 1) parts.push(mkEl("span", { textContent: `${tag} →` }));
         parts.push(...links);
         if (translation) parts.push(mkEl("span.yp-tagforge-plus-pill.yp-tagforge-plus-translation", { textContent: translation }));
@@ -116,12 +117,13 @@ export class PlusCompleter extends TagCompleter {
             && document.activeElement === this.element;
         this.relatedHeader?.remove();
         this.relatedHeader = mkEl("div.yp-tagforge-plus-related-heading");
-        this.setRelatedHeading(range.tag, "", "загрузка…");
+        this.setRelatedHeading(range.tag, "", localize("Loading…", "Загрузка…"));
         this.dropdownController.dropdown.prepend(this.relatedHeader);
         this.dropdownController.show([], this.helper.getCursorOffset());
         try {
             const data = await api_post("related", { tag: range.tag, limit: option("relatedCount", 20) });
             if (!current()) return;
+            if (data.error) throw new Error(data.error);
             const results = data.results ?? [];
             const matchedTags = data.matchedTags?.length ? data.matchedTags : [data.matchedTag ?? range.tag];
             const info = { term: "", customPrefixes: [], categoryFilters: [], existingTags: promptTagSet(snapshot, this.settings.artistPrefix) };
@@ -149,15 +151,19 @@ export class PlusCompleter extends TagCompleter {
                 items[index].append(mkEl("span.yp-tagforge-plus-pill", {
                     textContent: `${(result.similarity * 100).toFixed(2)}%`,
                     title: matchedTags.length > 1 && result.sourceTag
-                        ? `Пересечение по Жаккару с тегом ${result.sourceTag}.`
-                        : "Пересечение публикаций по Жаккару. Порядок учитывает распространённость тегов.",
+                        ? localize(`Jaccard similarity to ${result.sourceTag}.`, `Сходство по Жаккару с тегом ${result.sourceTag}.`)
+                        : localize("Jaccard similarity based on shared posts. Ranking also accounts for tag frequency.",
+                            "Сходство по Жаккару рассчитано по общим публикациям. Порядок также учитывает частоту тегов."),
                 }));
             });
-            this.setRelatedHeading(range.tag, data.translate, data.error ?? (results.length
-                ? `· ${results.length}` : "подходящих связей нет"), matchedTags);
+            const status = results.length ? `· ${results.length}` : localize("No related tags found", "Связанные теги не найдены");
+            this.setRelatedHeading(range.tag, data.translate, status, matchedTags);
             this.dropdownController.show(items, this.helper.getCursorOffset());
         } catch (error) {
-            if (current()) this.relatedHeader.textContent = `Не удалось загрузить связанные теги: ${error.message}`;
+            if (current()) {
+                this.relatedHeader.textContent = localize("Could not load related tags", "Не удалось загрузить связанные теги");
+                this.relatedHeader.title = error.message;
+            }
         }
     }
     dismissDropdown() {

@@ -39,7 +39,7 @@ const context = { TagCompleter: Base, app: { ui: { settings: { getSettingValue: 
     clearTimeout: id => clickTimers.delete(id),
 };
 vm.createContext(context);
-for (const file of ['prompt_format.js', 'plus_completer.js']) {
+for (const file of ['locale.js', 'prompt_format.js', 'plus_completer.js']) {
     const source = fs.readFileSync(path.join(__dirname, '../web', file), 'utf8').replace(/^import .*;\s*/gm, '').replace(/export /g, '');
     vm.runInContext(source, context);
 }
@@ -58,6 +58,7 @@ function click(c, detail = 1) {
     const input = new Textarea('(oversized shirt:1.2), highres'); input.focus();
     const c = new context.Plus(input);
     const request = c.showRelated(); respond(data); await request;
+    assert.equal(c.relatedHeader.children[0].textContent, 'Tags related to:');
     const sourceLink = c.relatedHeader.children.find(child => child.href);
     assert.equal(sourceLink.href, 'https://danbooru.donmai.us/wiki_pages/oversized_shirt');
     assert.equal(sourceLink.target, '_blank');
@@ -67,9 +68,11 @@ function click(c, detail = 1) {
     assert.equal(input.value, '(oversized shirt:1.2), oversized clothes, highres');
     assert.equal(input.value.slice(0, input.selectionStart), '(oversized shirt:1.2), oversized clothes, ', 'caret belongs after separator');
     assert.equal(c.dropdownController.visible, false);
+    context.app.ui.settings.getSettingValue = (key, fallback) => key === 'interfaceLanguage' ? 'ru' : fallback;
     for (const tail of ['', ',', ',   ', ', next tag']) {
         input.value = `oversized shirt${tail}`; input.selectionStart = 3; input.focus();
         const inserting = c.showRelated(); respond(data); await inserting;
+        assert.equal(c.relatedHeader.children[0].textContent, 'Теги, связанные с:');
         c.dropdownController.items[0].click();
         assert.equal(input.value.slice(0, input.selectionStart), 'oversized shirt, oversized clothes, ');
         assert.equal(input.value.slice(input.selectionStart), tail.includes('next') ? 'next tag' : '');

@@ -1,6 +1,22 @@
 import { addTranslationEditor } from "./translation_editor.js";
 import { mkEl } from "../utils.js";
 import { TagCompleterSettings } from "./tag_completer_settings.js";
+import { localize } from "../locale.js";
+
+const categoryTranslations = new Map(Object.entries({
+    General: "Общие",
+    Artist: "Художник",
+    Invalid: "Недопустимый тег",
+    Copyright: "Франшиза",
+    Character: "Персонаж",
+    Meta: "Мета",
+    Contributor: "Участник",
+    Species: "Вид",
+    Lore: "Лор",
+    "Quality tag": "Качество",
+    Embedding: "Эмбеддинг",
+    Wildcard: "Вайлдкард",
+}));
 
 // ==============================================
 // ドロップダウンの描画とDOM操作を担当するクラス
@@ -22,7 +38,7 @@ export class DropdownRenderer {
             const tag = String(result.value ?? "").trim().replace(/\s+/g, "_").toLowerCase();
             if (searchInfo.existingTags?.has(tag)) {
                 item.classList.add("yp-tagforge-plus-present");
-                item.title = [item.title, "Уже добавлен в текст"].filter(Boolean).join("\n");
+                item.title = [item.title, localize("Already in the prompt", "Тег уже есть в промпте")].filter(Boolean).join("\n");
             }
             addTranslationEditor(item, result);
             return item;
@@ -74,12 +90,14 @@ export class DropdownRenderer {
         // postCount
         // Keep labels such as Alias; numeric post counts are used for ranking only.
         if (result.postCount && !Number.isFinite(Number(result.postCount))) {
-            parts.push(this.createPill(String(result.postCount)));
+            const badge = String(result.postCount);
+            parts.push(this.createPill(badge === "Alias" ? localize("Alias", "Синоним") : badge));
         }
 
         // カテゴリ名
         if (result.categoryName) {
-            const categoryName = this.createPill(String(result.categoryName));
+            const category = String(result.categoryName);
+            const categoryName = this.createPill(localize(category, categoryTranslations.get(category) ?? category));
             this.applyCategoryColor(categoryName, result);
             parts.push(categoryName);
         }
@@ -134,7 +152,7 @@ export class DropdownRenderer {
         
         return mkEl("a.yp-tagforge-plus-wikiLink", {
             textContent: "📖", 
-            title: "Открыть страницу тега", 
+            title: localize("Open tag wiki page", "Открыть страницу тега"),
             href: baseUrl + linkPart, 
             target: "_blank", 
             rel: "noopener noreferrer", 

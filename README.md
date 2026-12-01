@@ -18,7 +18,7 @@ Tag suggestions, Russian translations, related tags and prompt formatting for Co
 - **Artist prefixes:** automatically insert `@` before Artist tags, use another prefix or disable it with an empty setting.
 - **Prompt formatting:** clean up repeated commas and surrounding spaces on blur, or manually with **Alt+Shift+F**.
 - **Readable lists:** alternating row backgrounds, full tag names with wrapping, plain-text translations and book links to tag pages.
-- **Inline translation editing:** correct translations directly in the selected CSV dictionary using the pencil button.
+- **Inline translation editing:** save overrides for the selected dictionary using the pencil button.
 - **Existing-tag detection:** tags already in the prompt appear dimmer, including tags with weights or spaces in place of underscores.
 - **Window sizing:** adjustable base width with automatic expansion for longer rows; height follows the result count and available screen space.
 - **Node support:** classic text widgets, Nodes 2.0 and promoted Subgraph fields.
@@ -57,6 +57,7 @@ Underscore conversion and the separator after insertion are configurable. Catego
 
 | Setting | Behavior |
 | --- | --- |
+| Interface language | English or Russian. Select the tag translation dictionary separately. |
 | **Enable** | Enable the extension. |
 | **Main / extra / translation file** | Select local CSV data sources. |
 | **Artist prefix** | Prefix for Artist tags; default `@`, empty disables it. |
@@ -79,7 +80,7 @@ Related data covers Danbooru. Some artists, rare tags and e621-only tags have no
 
 ## Editing translations
 
-Translations can be edited directly in suggestion and related-tag rows using the subtle pencil button. Save with ✓ or Enter; cancel with × or Escape. Changes update the selected translation CSV itself and become searchable immediately. Select a translation dictionary in settings before editing.
+Translations can be edited directly in suggestion and related-tag rows using the subtle pencil button. Save with ✓ or Enter; cancel with × or Escape. Edits become searchable immediately. Use ↶ to restore the base label. ComfyUI stores edits per dictionary in its user directory under `yp-tagforge-plus/translations.sqlite3`, shared by clients of the same installation. In settings, **Dictionary diagnostics and export** shows loaded files, row counts, load times and errors, and exports edits for the active dictionary as CSV. Select a translation dictionary in settings before editing.
 
 ## Formatting
 
@@ -106,7 +107,9 @@ The extension works independently. Add tag CSV files to `tags/` and translation 
 
 Version **0.1.9** completes the dictionary review for the bundled catalog snapshot: **59,154 canonical tags** have reviewed labels or explicitly retained designations. Other original names, titles, handles and symbols are tracked separately. Intermediate drafts, old translation generators and local backups are not included in the extension.
 
-To update an existing Git installation, run `git pull --ff-only` in the extension directory. Back up `translate/Ru_translated.csv` first if you edited translations with the pencil tool. Restart ComfyUI after updating, then refresh the browser with **Ctrl+F5**.
+To update an existing Git installation, run `git pull --ff-only` in the extension directory. Preserve a copy of any CSV edited by earlier versions before updating. Restart ComfyUI after updating, then refresh the browser with **Ctrl+F5**.
+
+In a prompt field, **Alt+Shift+L** opens favorite tags and sets. Select text first to prefill a set, or enter comma-separated tags and a name. Click a saved name to append its missing tags. Sets are stored in the current browser.
 
 ## Development
 

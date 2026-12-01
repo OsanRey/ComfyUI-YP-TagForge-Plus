@@ -1,3 +1,4 @@
+import { openTagLibrary } from "./tag_library.js";
 import { app } from "../../scripts/app.js";
 import { ComfyWidgets } from "../../scripts/widgets.js";
 import { settings } from "./settings.js";
@@ -33,7 +34,7 @@ function attach(element, info = nodeInfo(element)) {
     attached.set(element, info); instances.set(element, completer);
     const blur = event => {
         if (!enabled() || !value("formatEnabled", true) || !value("formatOnBlur", true)) return;
-        if (completer.isDropdownInteraction(event)) return;
+        if (completer.isDropdownInteraction(event) || event.relatedTarget?.closest?.(".yp-tagforge-library")) return;
         if (shouldFormat(element.value, info)) applyTextareaText(element, formatPrompt(element.value, {
             trailingComma: value("trailingComma", true), trim: value("trimSpaces", true),
         }));
@@ -72,22 +73,10 @@ settings.enable.onChange = async active => {
     await coordinateExtensions(active);
 };
 
-function setting(key, name, defaultValue, type = "boolean", attrs) {
-    return { id: mk_name(key), name, category: ["YP TagForge Plus", "Форматирование и связи", name],
-        type, defaultValue, ...(attrs ? { attrs } : {}) };
-}
-
 await settings.load();
 app.registerExtension({
     name: "YP.TagForgePlus",
-    settings: [...settings.getList(),
-        setting("formatEnabled", "Форматирование промпта", true),
-        setting("formatOnBlur", "Форматировать при выходе из поля", true),
-        setting("trailingComma", "Запятая и пробел в конце строки", true),
-        setting("trimSpaces", "Убирать пустые строки по краям", true),
-        setting("relatedEnabled", "Связанные теги по клику", true),
-        setting("relatedCount", "Количество связанных тегов", 20, "slider", { min: 5, max: 100, step: 5 }),
-    ],
+    settings: settings.getList(),
     init() {
         const original = ComfyWidgets.STRING;
         ComfyWidgets.STRING = function(node, name, data) {
@@ -116,6 +105,11 @@ app.registerExtension({
             attach(element);
         }, true);
         document.addEventListener("keydown", event => {
+            if (enabled() && event.altKey && event.shiftKey && event.code === "KeyL" && attached.has(event.target)) {
+                event.preventDefault(); event.stopPropagation();
+                openTagLibrary(event.target, value("artistPrefix", "@"), value("delimiter", ","), value("insertSpace", true));
+                return;
+            }
             if (!enabled() || !value("formatEnabled", true) || !event.altKey || !event.shiftKey || event.code !== "KeyF") return;
             const element = event.target;
             if (!attached.has(element) || !eligible(element, attached.get(element))) return;

@@ -1,224 +1,244 @@
-import { mk_name, api_get, api_post } from "./utils.js";
+import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
+import { mkEl, mk_endpoint, mk_name, api_get, api_post } from "./utils.js";
 import { TagCompleter } from "./completer/tag_completer.js";
+import { defaultLanguage, languageSettingKey, localize } from "./locale.js";
 
-// ==============================================
-// 設定オブジェクト
-// ==============================================
+const sections = {
+    general: ["General", "Общие"],
+    files: ["Tag files", "Файлы тегов"],
+    completion: ["Autocomplete", "Автодополнение"],
+    sources: ["Sources", "Источники"],
+    size: ["Popup size", "Размер окна"],
+    formatting: ["Prompt formatting", "Форматирование промпта"],
+    related: ["Related tags", "Связанные теги"],
+};
+
+function setting(key, section, labels, definition, tooltip) {
+    return {
+        id: mk_name(key),
+        ...definition,
+        // ComfyUI reads this metadata reactively from its settings store.
+        get name() { return localize(...labels); },
+        get category() { return ["YP TagForge Plus", localize(...sections[section]), this.name]; },
+        get tooltip() { return tooltip && localize(...tooltip); },
+    };
+}
+
+const noFile = () => ({ value: "None", text: localize("None", "Нет") });
+
+async function selectFile(route, filename) {
+    try {
+        return await api_post(route, { filename });
+    } catch (error) {
+        app.extensionManager?.toast?.add({ severity: "error", summary: filename, detail: error.message, life: 8000 });
+        throw error;
+    }
+}
 
 export const settings = {
-    // 登録用のリストを返す
     getList() {
-        return Object.values(this)
-            .filter(v => v && typeof v === "object" && !Array.isArray(v))
-            .slice()
-            .reverse();
+        return Object.values(this).filter(value => typeof value === "object");
     },
 
-    // APIからファイル一覧を読み込み、設定を更新
     async load() {
         try {
             const mainFiles = await api_get("get_main_files");
             const extraFiles = await api_get("get_extra_files");
-            const translateFiles = ["None"].concat(await api_get("get_translate_files").then(files => files.filter(f => f !== "None")));
+            const translateFiles = (await api_get("get_translate_files")).filter(file => file !== "None");
 
             this.mainFile.options = mainFiles;
             this.mainFile.defaultValue = mainFiles.includes("danbooru_e621_merged.csv") ? "danbooru_e621_merged.csv" : mainFiles[0] ?? "";
 
-            this.extraFile.options = ["None", ...extraFiles];
+            this.extraFile.files = extraFiles;
             this.extraFile.defaultValue = extraFiles[0] ?? "None";
 
-            this.translateFile.options = translateFiles;
+            this.translateFile.files = translateFiles;
             this.translateFile.defaultValue = translateFiles.includes("Ru_translated.csv") ? "Ru_translated.csv" : "None";
         } catch (error) {
             console.warn("[TagComplete] Failed to load settings:", error);
         }
     },
 
-    // ------------------------------------------
-    // 以下、各種設定
-    // ------------------------------------------
-    dropdownWidth: {
-        name: "Ширина окна тегов (px)",
-        id: mk_name("dropdownWidth"),
-        category: ["YP TagForge Plus", "Размер окна", "Ширина окна тегов (px)"],
-        type: "slider", defaultValue: 720,
-        attrs: { min: 320, max: 1600, step: 20 },
-        onChange: value => TagCompleter.updateSetting("dropdownWidth", Number(value)),
-    },
-    enable: {
-        name: "Enable",
-        id: mk_name("enable"),
-        category: ["YP TagForge Plus", "General", "Enable"],
+    language: setting(languageSettingKey, "general", ["Interface language", "Язык интерфейса"], {
+        type: "combo",
+        defaultValue: defaultLanguage,
+        options: [
+            { text: "English", value: "en" },
+            { text: "Русский", value: "ru" },
+        ],
+    }, ["Changes the language of YP TagForge Plus. Select the tag translation dictionary separately.",
+        "Меняет язык интерфейса YP TagForge Plus. Словарь перевода тегов выбирается отдельно."]),
+
+    enable: setting("enable", "general", ["Enable extension", "Включить расширение"], {
         type: "boolean",
         defaultValue: true,
-        onChange: async (value) => {
+        onChange: async value => {
             TagCompleter.updateSetting("enable", value);
-            await api_post("toggle_enable", { value: value })
+            await api_post("toggle_enable", { value });
         },
-    },
+    }),
 
-    mainFile: {
-        name: "Choose Main File",
-        id: mk_name("mainTagsFile"),
-        category: ["YP TagForge Plus", "Tag Files", "Choose Main File"],
+    mainFile: setting("mainTagsFile", "files", ["Main tag file", "Основной файл тегов"], {
         type: "combo",
         defaultValue: "",
         options: [],
-        onChange: async (value) => {
-            await api_post("load_main", { filename: value });
-        },
-    },
+        onChange: filename => selectFile("load_main", filename),
+    }),
 
-    extraFile: {
-        name: "Choose Extra File",
-        id: mk_name("extraTagsFile"),
-        category: ["YP TagForge Plus", "Tag Files", "Choose Extra File"],
-        type: "combo",
-        defaultValue: "",
-        options: [],
-        onChange: async (value) => {
-            await api_post("load_extra", { filename: value });
-        },
-    },
-
-    translateFile: {
-        name: "Choose Translate File",
-        id: mk_name("translateFile"),
-        category: ["YP TagForge Plus", "Tag Files", "Choose Translate File"],
+    extraFile: setting("extraTagsFile", "files", ["Additional tag file", "Дополнительный файл тегов"], {
         type: "combo",
         defaultValue: "None",
-        options: ["None"],
-        onChange: async (value) => {
-            await api_post("load_translate", { filename: value });
-        },
-    },
+        files: [],
+        options: () => [noFile(), ...settings.extraFile.files],
+        onChange: filename => selectFile("load_extra", filename),
+    }),
 
-    delimiter: {
-        name: "Delimiter",
-        id: mk_name("delimiter"),
-        category: ["YP TagForge Plus", "Completion", "Delimiter"],
+    translateFile: setting("translateFile", "files", ["Translation dictionary", "Словарь перевода тегов"], {
+        type: "combo",
+        defaultValue: "None",
+        files: [],
+        options: () => [noFile(), ...settings.translateFile.files],
+        onChange: filename => selectFile("load_translate", filename),
+    }),
+
+    dictionaryTools: setting("dictionaryTools", "files", ["Dictionary diagnostics and export", "Диагностика словарей и экспорт"], {
+        type: () => {
+            const report = mkEl("pre", { role: "status" });
+            const check = mkEl("button", { type: "button", textContent: localize("Check dictionaries", "Проверить словари"),
+                onclick: async () => {
+                    try {
+                        const status = await api_get("dictionary_status");
+                        report.textContent = Object.entries(status).map(([kind, info]) =>
+                            [kind, info.filename, info.count == null ? "" : localize("Rows: ", "Строк: ") + info.count,
+                                info.seconds == null ? "" : info.seconds + localize(" s", " с"), info.error]
+                                .filter(value => value != null && value !== "").join(" · ")).join("\n")
+                            || localize("No dictionaries loaded", "Словари не загружены");
+                    } catch (error) { report.textContent = error.message; }
+                } });
+            const download = mkEl("button", { type: "button", textContent: localize("Export edits (CSV)", "Экспорт правок (CSV)"),
+                onclick: async () => {
+                    try {
+                        const response = await api.fetchApi(mk_endpoint("export_translations"));
+                        if (!response.ok) throw Error((await response.json()).error);
+                        const url = URL.createObjectURL(await response.blob());
+                        mkEl("a", { href: url, download: "tagforge-edits.csv" }).click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    } catch (error) { report.textContent = error.message; }
+                } });
+            return mkEl("div", {}, [check, download, report]);
+        },
+    }),
+
+    delimiter: setting("delimiter", "completion", ["Tag separator", "Разделитель тегов"], {
         type: "combo",
         defaultValue: ",",
-        options: [
-            { text: "Comma (,)", value: "," },
-            { text: "Period (.)", value: "." },
-            { text: "None", value: "" },
+        options: () => [
+            { text: localize("Comma (,)", "Запятая (,)"), value: "," },
+            { text: localize("Period (.)", "Точка (.)"), value: "." },
+            { text: localize("None", "Без разделителя"), value: "" },
         ],
-        onChange: (value) => {
-            TagCompleter.updateSetting("delimiter", value);
-        },
-    },
+        onChange: value => TagCompleter.updateSetting("delimiter", value),
+    }),
 
-    addSpace: {
-        name: "Add 'Space' after delimiter",
-        id: mk_name("insertSpace"),
-        category: ["YP TagForge Plus", "Completion", "Add Space after delimiter"],
+    addSpace: setting("insertSpace", "completion", ["Add a space after the separator", "Добавлять пробел после разделителя"], {
         type: "boolean",
         defaultValue: true,
-        onChange: (value) => {
-            TagCompleter.updateSetting("addSpace", value);
-        },
-    },
+        onChange: value => TagCompleter.updateSetting("addSpace", value),
+    }),
 
-    suggestionCount: {
-        name: "Max Suggestions to Display",
-        id: mk_name("suggestionCount"),
-        category: ["YP TagForge Plus", "Completion", "Max Suggestions to Display"],
+    suggestionCount: setting("suggestionCount", "completion", ["Maximum suggestions", "Максимум подсказок"], {
         type: "slider",
         defaultValue: 20,
         attrs: { min: 0, max: 200, step: 1 },
-        tooltip: "0: Show all avaliable suggestion.",
-        onChange: async (value) => {
-            await api_post("set_suggestion_count", { value: value });
-        },
-    },
+        onChange: value => api_post("set_suggestion_count", { value }),
+    }, ["Set to 0 to show all matches.", "Укажите 0, чтобы показывать все совпадения."]),
 
-    wikiLink: {
-        name: "Кнопка 📖 — страница тега",
-        id: mk_name("wikiLink"),
-        category: ["YP TagForge Plus", "Completion", "Wiki Link Button"],
+    wikiLink: setting("wikiLink", "completion", ["Link to tag wiki", "Ссылка на страницу тега"], {
         type: "boolean",
         defaultValue: true,
-        tooltip: "Показать книжку для перехода на страницу тега.",
-        onChange: (value) => {
-            TagCompleter.updateSetting("wikiLink", value);
-        },
-    },
+        onChange: value => TagCompleter.updateSetting("wikiLink", value),
+    }, ["Show a book icon that opens the tag’s wiki page.", "Показывает значок книги со ссылкой на страницу тега."]),
 
-    artistPrefix: {
-        name: "Префикс артистов",
-        id: mk_name("artistPrefix"),
-        category: ["YP TagForge Plus", "Completion", "Префикс артистов"],
-        type: "text", defaultValue: "@",
-        tooltip: "Автоматически добавляется перед тегом Artist при вставке. Пустое поле отключает префикс.",
+    artistPrefix: setting("artistPrefix", "completion", ["Artist tag prefix", "Префикс тегов художников"], {
+        type: "text",
+        defaultValue: "@",
         onChange: value => TagCompleter.updateSetting("artistPrefix", String(value ?? "")),
-    },
-    replaceUnderbar: {
-        name: "Replace '_' with 'Space'",
-        id: mk_name("replaceUnderbar"),
-        category: ["YP TagForge Plus", "Completion", "Replace Underscore"],
+    }, ["Add this prefix when inserting an artist tag. Leave blank to disable it.",
+        "Добавляется при вставке тега художника. Оставьте поле пустым, чтобы отключить префикс."]),
+
+    replaceUnderbar: setting("replaceUnderbar", "completion", ["Replace underscores with spaces", "Заменять подчёркивания пробелами"], {
         type: "boolean",
         defaultValue: true,
-        onChange: (value) => {
-            TagCompleter.updateSetting("replaceUnderbar", value);
-        },
-    },
+        onChange: value => TagCompleter.updateSetting("replaceUnderbar", value),
+    }),
 
-    delay: {
-        name: "Completion Delay (ms)",
-        id: mk_name("completionDelay"),
-        category: ["YP TagForge Plus", "Completion", "Completion Delay"],
+    delay: setting("completionDelay", "completion", ["Suggestion delay (ms)", "Задержка показа подсказок (мс)"], {
         type: "slider",
         defaultValue: 50,
         attrs: { min: 0, max: 200, step: 10 },
-        onChange: (value) => {
-            TagCompleter.updateSetting("delay", value);
-        },
-    },
+        onChange: value => TagCompleter.updateSetting("delay", value),
+    }),
 
-    embeddings: {
-        name: "Enable Embeddings",
-        id: mk_name("enableEmbeddings"),
-        category: ["YP TagForge Plus", "Sources", "Enable Embeddings"],
+    restrictAlias: setting("restrict Alias", "completion", ["Show aliases only on exact matches", "Показывать синонимы только при точном совпадении"], {
         type: "boolean",
         defaultValue: false,
-        onChange: async (value) => {
-            await api_post("load_embeddings", { value : value });
-        },
-    },
+        onChange: value => api_post("set_restrict_alias", { value }),
+    }),
 
-    loras: {
-        name: "Enable LoRAs",
-        id: mk_name("enableLoras"),
-        category: ["YP TagForge Plus", "Sources", "Enable LoRAs"],
+    embeddings: setting("enableEmbeddings", "sources", ["Suggest embeddings", "Предлагать эмбеддинги"], {
         type: "boolean",
         defaultValue: false,
-        onChange: async (value) => {
-            await api_post("load_loras", { value: value });
-        },
-    },
+        onChange: value => api_post("load_embeddings", { value }),
+    }),
 
-    wildcards: {
-        name: "Enable Wildcards",
-        id: mk_name("enableWildcards"),
-        category: ["YP TagForge Plus", "Sources", "Enable Wildcards"],
+    loras: setting("enableLoras", "sources", ["Suggest LoRAs", "Предлагать LoRA"], {
+        type: "boolean",
+        defaultValue: false,
+        onChange: value => api_post("load_loras", { value }),
+    }),
+
+    wildcards: setting("enableWildcards", "sources", ["Suggest wildcards", "Предлагать вайлдкарды"], {
         type: "boolean",
         defaultValue: true,
-        onChange: async (value) => {
-            await api_post("load_wildcards", { value: value });
-        },
-    },
+        onChange: value => api_post("load_wildcards", { value }),
+    }),
 
-    restirctAlias: {
-        name: "Restrict Alias",
-        id: mk_name("restrict Alias"),
-        category: ["YP TagForge Plus", "Completion", "Restrict Alias"],
+    dropdownWidth: setting("dropdownWidth", "size", ["Tag popup width (px)", "Ширина окна тегов (пикс.)"], {
+        type: "slider",
+        defaultValue: 720,
+        attrs: { min: 320, max: 1600, step: 20 },
+        onChange: value => TagCompleter.updateSetting("dropdownWidth", Number(value)),
+    }),
+
+    formatEnabled: setting("formatEnabled", "formatting", ["Enable prompt formatting", "Включить форматирование промпта"], {
         type: "boolean",
-        defaultValue: false,
-        tooltip: "If enabled, aliases are only sohwn when an exact match is found.",
-        onChange: async (value) => {
-            await api_post("set_restrict_alias", { value: value });
-        },
-    },
+        defaultValue: true,
+    }),
 
-}
+    formatOnBlur: setting("formatOnBlur", "formatting", ["Format when leaving the prompt field", "Форматировать при выходе из поля промпта"], {
+        type: "boolean",
+        defaultValue: true,
+    }),
+
+    trailingComma: setting("trailingComma", "formatting", ["Add a comma and space at the end of each line", "Добавлять запятую и пробел в конце каждой строки"], {
+        type: "boolean",
+        defaultValue: true,
+    }),
+
+    trimSpaces: setting("trimSpaces", "formatting", ["Remove leading and trailing blank lines", "Удалять пустые строки в начале и конце промпта"], {
+        type: "boolean",
+        defaultValue: true,
+    }),
+
+    relatedEnabled: setting("relatedEnabled", "related", ["Show related tags on click", "Показывать связанные теги по клику"], {
+        type: "boolean",
+        defaultValue: true,
+    }),
+
+    relatedCount: setting("relatedCount", "related", ["Maximum related tags", "Максимум связанных тегов"], {
+        type: "slider",
+        defaultValue: 20,
+        attrs: { min: 5, max: 100, step: 5 },
+    }),
+};

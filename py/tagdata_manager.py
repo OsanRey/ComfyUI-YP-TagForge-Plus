@@ -1,5 +1,6 @@
 from . import paths
 import csv
+import time
 import os
 import sqlite3
 from pathlib import Path
@@ -10,7 +11,7 @@ from .wildcards import WildcardLoader
 # ユーティリティ
 # ===============================================
 def compact_tag(text):
-    return "".join(str(text or "").casefold().replace("_", "").split())
+    return "".join(str(text or "").casefold().replace("_", "").replace("-", "").split())
 
 
 def escape_like(text):
@@ -150,77 +151,75 @@ class TagDataManager:
     # -------------------------------------------
     # Main CSV
     # -------------------------------------------
+    signatures = {}
+    diagnostics = {}
+    base_translations = {}
+    translations = {}
+
+    @classmethod
+    def load_dictionary(cls, kind, filename):
+        base = paths.translate_dir if kind == "translate" else paths.tags_dir
+        start = time.monotonic()
+        try:
+            path = cls.resolve_data_path(base, filename)
+            if path:
+                if Path(path).suffix.lower() != ".csv":
+                    raise ValueError("Expected a CSV dictionary")
+                stat = os.stat(path)
+                signature = (path, stat.st_mtime_ns, stat.st_size)
+            else:
+                signature = (None,)
+            if cls.enable and cls.conn and cls.signatures.get(kind) == signature:
+                cls.diagnostics[kind]["error"] = ""
+                return
+            rows = []
+            if path and cls.enable:
+                with open(path, encoding="utf-8-sig", newline="") as stream:
+                    rows = [row for row in csv.reader(stream, strict=True) if row]
+                columns = 2 if kind == "translate" else 4
+                if not any(len(row) >= columns and row[0] for row in rows):
+                    raise ValueError("No valid dictionary rows")
+            if not cls.conn:
+                cls.init_db()
+            with cls.conn:
+                if kind == "translate":
+                    labels = {row[0]: row[-1] for row in rows if len(row) >= 2 and row[0]}
+                    base_labels = labels.copy()
+                    if path and cls.enable:
+                        from .personal import overrides
+                        labels.update(overrides(filename))
+                    for table in cls.tables:
+                        cls.conn.execute(f"UPDATE {table}_tags SET translate=NULL, compactTranslate=NULL")
+                    cls.apply_translate(labels.items())
+                else:
+                    entries = cls.parse_csv(rows)
+                    for entry in entries:
+                        entry["translate"] = cls.translations.get(entry["value"])
+                    cls.conn.execute(f"DELETE FROM {kind}_tags")
+                    cls.insert_data_to_table(entries, kind, commit=False)
+            if kind == "translate":
+                cls.base_translations = base_labels
+                cls.translations = labels
+            setattr(cls, kind + "_filename", filename)
+            cls.signatures[kind] = signature
+            cls.diagnostics[kind] = dict(filename=filename, count=len(labels if kind == "translate" else entries),
+                                         seconds=round(time.monotonic()-start, 3), error="")
+        except (OSError, ValueError, csv.Error, sqlite3.Error) as error:
+            cls.diagnostics.setdefault(kind, {})["error"] = f"{filename}: {error}"
+            raise
+
     @classmethod
     def load_main(cls):
-        # データベースが無ければ作成
-        if not cls.conn:
-            cls.init_db()
-        
-        # mainテーブルを削除
-        cls.clear_data_by_table("main")
-        
-        # 早期リターン
-        if not cls.enable: return
-        if not cls.main_filename or cls.main_filename == "None": return
-        csv_path = cls.resolve_data_path(paths.tags_dir, cls.main_filename)
-        if not os.path.exists(csv_path): return
-        
-        with open(csv_path, mode="r", encoding="utf-8") as file:
-            reader = csv.reader(file)
-            rows = [row for row in reader if row] # 空行除去
-            
-        data = cls.parse_csv(rows)
-        
-        # mainテーブルに挿入
-        cls.insert_data_to_table(data, "main")
+        cls.load_dictionary("main", cls.main_filename or "None")
 
-    
-    # -------------------------------------------
-    # Extra CSV
-    # -------------------------------------------
     @classmethod
     def load_extra(cls):
-        if not cls.conn:
-            cls.init_db()
-        
-        cls.clear_data_by_table("extra")
+        cls.load_dictionary("extra", cls.extra_filename or "None")
 
-        if not cls.enable: return
-        if not cls.extra_filename or cls.extra_filename == "None": return
-        csv_path = cls.resolve_data_path(paths.tags_dir, cls.extra_filename)
-        if not os.path.exists(csv_path): return
-        
-        with open(csv_path, mode="r", encoding="utf-8") as file:
-            reader = csv.reader(file)
-            rows = [row for row in reader if row]
-        
-        data = cls.parse_csv(rows)
-
-        cls.insert_data_to_table(data, "extra")
-        
-
-    # -------------------------------------------
-    # Translate
-    # -------------------------------------------
     @classmethod
     def load_translate(cls):
-        if not cls.conn:
-            cls.init_db()
-        
-        cls.clear_translate_data()
-        
-        if not cls.enable: return
-        if not cls.translate_filename or cls.translate_filename == "None": return
-        csv_path = cls.resolve_data_path(paths.translate_dir, cls.translate_filename)
-        if not os.path.exists(csv_path): return
-        
-        with open(csv_path, mode="r", encoding="utf-8") as file:
-            reader = csv.reader(file)
-            rows = [row for row in reader if row]
-        
-        cls.apply_translate(rows)
-    
-    
+        cls.load_dictionary("translate", cls.translate_filename or "None")
+
     @classmethod
     def apply_translate(cls, rows: list[list[str]]):
         for row in rows:
@@ -241,7 +240,6 @@ class TagDataManager:
                 ''', (translate_str, compact_tag(translate_str), tag))
         
         cls.sync_alias_translations()
-        cls.conn.commit()
 
     @classmethod
     def sync_alias_translations(cls):
@@ -330,11 +328,10 @@ class TagDataManager:
             cls.init_db()
         
         cls.clear_data_by_table("wildcards")
+        if not cls.enable or not cls.enable_wildcards:
+            return
         if refresh_loader:
             WildcardLoader.refresh()
-
-        if not cls.enable: return
-        if not cls.enable_wildcards: return
         
         WildcardLoader.load()
         data = cls.parse_wildcards()
@@ -346,7 +343,7 @@ class TagDataManager:
     # データベースにデータを挿入
     # -------------------------------------------
     @classmethod
-    def insert_data_to_table(cls, data, table):
+    def insert_data_to_table(cls, data, table, commit=True):
         for item in data:
             if item and item.get("term"):
                 cls.conn.execute(
@@ -368,7 +365,8 @@ class TagDataManager:
                     )
                 )
         
-        cls.conn.commit()
+        if commit:
+            cls.conn.commit()
     
     
     # -------------------------------------------
@@ -500,8 +498,8 @@ class TagDataManager:
             search_term = search_term[:-2]
 
         escaped_term = escape_like(search_term)
-        compact = compact_tag(search_term)
-        escaped_compact = escape_like(compact)
+        compact = compact_tag(search_term) or None
+        escaped_compact = escape_like(compact) if compact is not None else None
         matching = "(term LIKE '%' || ? || '%' ESCAPE '\\' OR translate LIKE '%' || ? || '%' ESCAPE '\\' OR compactTerm LIKE '%' || ? || '%' ESCAPE '\\' OR compactTranslate LIKE '%' || ? || '%' ESCAPE '\\')"
         matching_params = [escaped_term, escaped_term, escaped_compact, escaped_compact]
 
@@ -524,7 +522,7 @@ class TagDataManager:
         union_queries = []
         for table in cls.tables:
             union_queries.append(f'''
-                SELECT term, text, value, category, postCount, categoryName, site, translate, wildcardValue 
+                SELECT term, text, value, category, postCount, categoryName, site, translate, wildcardValue, compactTerm
                 FROM {table}_tags 
                 WHERE {where_clause}
             ''')
@@ -549,12 +547,16 @@ class TagDataManager:
                 END DESC,
                 term ASC
             '''
-            # Add the leaf-match parameter for each table in the union
-            leaf_params = [escaped_term]
+            order_params = [escaped_term]
         else:
             query = f'''
             SELECT * FROM ({union_query})
             ORDER BY
+                CASE
+                    WHEN term = ? COLLATE NOCASE AND postCount IS NOT 'Alias' THEN 0
+                    WHEN compactTerm = ? THEN 1
+                    ELSE 2
+                END ASC,
                 CASE
                     WHEN postCount GLOB '[0-9]*' THEN CAST(postCount AS INTEGER)
                     ELSE -1
@@ -565,7 +567,7 @@ class TagDataManager:
                 END ASC,
                 term ASC
             '''
-            leaf_params = []
+            order_params = [search_term.replace(" ", "_"), compact]
         
         # 取得数制限
         if cls.max_count is not None and cls.max_count > 0:
@@ -573,13 +575,13 @@ class TagDataManager:
             all_params = []
             for _ in cls.tables:
                 all_params.extend(params)
-            all_params.extend(leaf_params)
+            all_params.extend(order_params)
             all_params.append(cls.max_count)
         else:
             all_params = []
             for _ in cls.tables:
                 all_params.extend(params)
-            all_params.extend(leaf_params)
+            all_params.extend(order_params)
         
         cursor = cls.conn.execute(query, all_params)
         results = []
@@ -618,6 +620,10 @@ class TagDataManager:
         if cls.conn:
             cls.conn.close()
             cls.conn = None
+            cls.signatures.clear()
+            cls.base_translations = {}
+            cls.translations = {}
+            cls.diagnostics.clear()
     
     
     # -------------------------------------------
@@ -625,6 +631,9 @@ class TagDataManager:
     # -------------------------------------------
     @classmethod
     def toggle_enable(cls, value):
+        if value == cls.enable and cls.conn:
+            return
+        cls.signatures.clear()
         cls.enable = value
 
         if value:
@@ -634,6 +643,7 @@ class TagDataManager:
             cls.load_translate()
             cls.load_embeddings()
             cls.load_loras()
+            cls.load_wildcards()
         else:
             # false場合、データベースを閉じてメモリ解放
             cls.close()

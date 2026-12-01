@@ -27,7 +27,11 @@ export async function api_post(url, options = {}, { signal } = {}) {
     };
     const res = await api.fetchApi(mk_endpoint(url), body);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    if (!res.ok) {
+        const error = new Error(data.error ?? `HTTP ${res.status}`);
+        error.code = data.code;
+        throw error;
+    }
     return data;
 }
 
