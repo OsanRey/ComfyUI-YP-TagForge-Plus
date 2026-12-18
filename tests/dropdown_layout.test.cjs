@@ -42,6 +42,10 @@ assert.deepEqual(updates, [['dropdownWidth', 880]]);
 (async () => {
     const settings = context.definitions;
     const registered = settings.getList();
+    assert.ok(registered.includes(settings.relatedAlgorithm));
+    assert.equal(settings.relatedAlgorithm.defaultValue, 'statistical');
+    assert.deepEqual(Array.from(settings.relatedAlgorithm.options(), o => [o.value, o.text]),
+        [['statistical', 'Статистический'], ['semantic', 'Семантический']]);
     assert.ok(registered.includes(settings.language));
     assert.deepEqual(Array.from(settings.language.options, option => option.value), ['en', 'ru']);
     assert.equal(settings.language.defaultValue(), 'ru');

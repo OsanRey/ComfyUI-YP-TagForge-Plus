@@ -143,7 +143,7 @@ export class VirtualDropdownController {
     // スクロールハンドラ
     // ------------------------------------------
     handleScroll() {
-        if (!this.allItems.length) return;
+        if (!this.allItems.length || this.grouped) return;
         
         const currentScrollTop = this.viewport.scrollTop;
         
@@ -303,7 +303,8 @@ export class VirtualDropdownController {
     // ------------------------------------------
     // ドロップダウンを表示
     // ------------------------------------------
-    show(items, position) {
+    show(items, position, headings) {
+        this.grouped = Boolean(headings?.size);
         this.itemHeight = 40;
         this.rowWidth = null;
         this.allItems = items.map((item, index) => ({
@@ -325,7 +326,19 @@ export class VirtualDropdownController {
             document.body.append(this.dropdown);
         }
         
-        this.updateVisibleItems();
+        if (this.grouped) {
+            // Related lists are capped at 100. Native layout keeps headings
+            // separate and lets each translation wrap to its own height.
+            this.visibleItems = this.allItems;
+            this.endIndex = items.length - 1;
+            this.container.style.height = "auto";
+            this.container.replaceChildren(...items.flatMap(item =>
+                headings.has(item) ? [headings.get(item), item] : [item]));
+            this.viewport.scrollTop = 0;
+            this.updateItemSelectionWithoutScroll();
+        } else {
+            this.updateVisibleItems();
+        }
         this.updateDropdownPosition(position);
     }
 
@@ -437,6 +450,7 @@ export class VirtualDropdownController {
     // 現在のアイテムまでスクロール（キーボード操作用）
     // ------------------------------------------
     scrollToCurrentItem() {
+        if (this.grouped) return; // updateItemSelection scrolls the actual DOM row into view.
         // ユーザーがスクロール中は自動スクロールしない
         if (this.isUserScrolling) {
             return;
@@ -591,13 +605,13 @@ export class VirtualDropdownController {
         // Width affects wrapping, so measure the related header after sizing.
         this.dropdown.style.width = `${Math.min(desiredWidth, Math.max(0, window.innerWidth - 20))}px`;
         const width = this.dropdown.clientWidth;
-        this.fitRowHeights(width !== this.rowWidth);
+        if (!this.grouped) this.fitRowHeights(width !== this.rowWidth);
         this.rowWidth = width;
         const headerHeight = this.dropdown.querySelector(".yp-tagforge-plus-related-heading")?.offsetHeight ?? 0;
         const layout = dropdownLayout({ position, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
             scrollX: window.scrollX, scrollY: window.scrollY, width: desiredWidth,
             headerHeight,
-            contentHeight: this.allItems.length * this.itemHeight });
+            contentHeight: this.grouped ? this.container.offsetHeight : this.allItems.length * this.itemHeight });
         this.viewport.style.height = `${layout.listHeight}px`;
         this.viewport.style.maxHeight = `${layout.listHeight}px`;
         this.dropdown.style.width = `${layout.width}px`;

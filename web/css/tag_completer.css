@@ -14,6 +14,13 @@
 .yp-tagforge-plus-related-heading .yp-tagforge-plus-source-link:hover {
     text-decoration: underline;
 }
+.yp-tagforge-plus-group-heading {
+    padding: 5px 12px;
+    background: #242426;
+    border-bottom: 1px solid #ffffff18;
+    font-weight: 600;
+    color: #e0cf90;
+}
 .yp-tagforge-plus {
     box-sizing: border-box;
     position: absolute;

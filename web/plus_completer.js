@@ -5,13 +5,72 @@ import { tagAtCursor, promptTagSet, applyTextareaText } from "./prompt_format.js
 import { localize } from "./locale.js";
 
 const option = (key, fallback) => app.ui.settings.getSettingValue(mk_name(key), fallback);
+const characterGroups = {
+    variants: ["Character variants", "Варианты персонажа"],
+    appearance: ["Appearance and clothing", "Характеристики внешности и одежды"],
+    objects: ["Signature items and accessories", "Характерные предметы и аксессуары"],
+    relations: ["Franchise and related characters", "Франшиза и связанные персонажи"],
+    similar: ["Similar characters", "Похожие персонажи"],
+    additional: ["Additional statistical associations", "Дополнительные статистические связи"],
+};
+
+function characterEvidence(evidence) {
+    if (evidence.posts) {
+        const { posts, ...basis } = evidence;
+        return { textContent: localize("Wiki + posts", "Вики + статистика"),
+            title: characterEvidence(basis).title + " " + characterEvidence(posts).title };
+    }
+    if (evidence.source === "dictionaryScope") return {
+        textContent: localize("Dictionary", "Словарь"), title: localize("Franchise qualifier in the tag dictionary.", "Франшиза указана в словаре тегов."),
+    };
+    if (["wikiVariant", "wikiFranchise"].includes(evidence.source)) return {
+        textContent: localize("Wiki", "Вики"), title: localize("Relationship recorded in the wiki.", "Связь указана в вики."),
+    };
+    if (evidence.source === "objectWiki") return {
+        textContent: localize("Wiki", "Вики"),
+        title: localize("The wiki describes this character using or wearing the item.",
+            "Вики связывает предмет с персонажем в описании его использования или ношения."),
+    };
+    if (["objectBoth", "objectStatistics", "association"].includes(evidence.source)) return {
+        textContent: evidence.source === "objectBoth" ? localize("Wiki + posts", "Вики + статистика")
+            : localize("Shared posts", "По статистике"),
+        title: localize(`Together in ${evidence.hits} posts. Character: ${evidence.total} posts. Related tag: ${evidence.tagTotal} posts.`,
+            `Вместе в ${evidence.hits} публикациях. Всего с персонажем — ${evidence.total}, со связанным тегом — ${evidence.tagTotal}.`),
+    };
+    if (evidence.source === "wikiLink") return {
+        textContent: localize("Wiki", "Вики"),
+        title: localize("The character pages link directly to each other in at least one direction.",
+            "Вики-страница одного персонажа прямо ссылается на другого."),
+    };
+    if (["wikiAndPosts", "coappearance"].includes(evidence.source)) return {
+        textContent: evidence.source === "wikiAndPosts"
+            ? localize("Wiki + posts", "Вики + статистика") : localize("Shared posts", "Вместе в публикациях"),
+        title: localize(`Both characters tagged in ${evidence.hits} of ${evidence.total} posts with the selected character.`,
+            `Оба персонажа отмечены в ${evidence.hits} из ${evidence.total} публикаций с выбранным персонажем.`),
+    };
+    if (evidence.source === "wiki") return {
+        textContent: localize("Wiki", "Вики"),
+        title: localize("Linked in the character’s appearance description.", "Указано в описании внешности персонажа."),
+    };
+    if (evidence.source === "sharedWiki") return {
+        textContent: localize("Shared traits", "Общие признаки"),
+        title: evidence.traits.join(", "),
+    };
+    const { hits, total, soloMinimum, solo } = evidence;
+    let title = localize(`Tagged together in ${hits} of ${total} character posts.`,
+        `Совместная разметка в ${hits} из ${total} публикаций с персонажем.`);
+    if (soloMinimum) title += localize(` At least ${soloMinimum} of ${solo} solo posts, by overlap bounds.`,
+        ` По пересечению частот — как минимум в ${soloMinimum} из ${solo} публикаций с тегом solo.`);
+    return { textContent: localize("Inferred", "По статистике"), title };
+}
 
 export class PlusCompleter extends TagCompleter {
-    setRelatedHeading(tag, translation, status, matchedTags = [tag]) {
-        const links = matchedTags.map(matchedTag => mkEl("a.yp-tagforge-plus-source-link", {
+    setRelatedHeading(tag, translation, status, matchedTags = [tag], sites = {}) {
+        const links = matchedTags.map(matchedTag => Object.hasOwn(sites, matchedTag) && !["danbooru", "e621"].includes(sites[matchedTag])
+            ? mkEl("span", { textContent: matchedTag }) : mkEl("a.yp-tagforge-plus-source-link", {
             textContent: matchedTag === tag || matchedTags.length > 1 ? `📖 ${matchedTag}` : `📖 ${tag} → ${matchedTag}`,
-            href: `https://danbooru.donmai.us/wiki_pages/${encodeURIComponent(matchedTag)}`,
-            target: "_blank", rel: "noopener noreferrer", title: localize("Open tag on Danbooru", "Открыть тег на Danbooru"),
+            href: `https://${sites[matchedTag] === "e621" ? "e621.net" : "danbooru.donmai.us"}/wiki_pages/${encodeURIComponent(matchedTag)}`,
+            target: "_blank", rel: "noopener noreferrer", title: localize("Open tag wiki page", "Открыть страницу тега"),
             onclick: event => event.stopPropagation(),
         }));
         const parts = [mkEl("span", { textContent: localize("Tags related to:", "Теги, связанные с:") })];
@@ -121,14 +180,15 @@ export class PlusCompleter extends TagCompleter {
         this.dropdownController.dropdown.prepend(this.relatedHeader);
         this.dropdownController.show([], this.helper.getCursorOffset());
         try {
-            const data = await api_post("related", { tag: range.tag, limit: option("relatedCount", 20) });
+            const mode = option("relatedAlgorithm", "statistical");
+            const data = await api_post("related", { tag: range.tag, limit: option("relatedCount", 20), mode });
             if (!current()) return;
             if (data.error) throw new Error(data.error);
             const results = data.results ?? [];
             const matchedTags = data.matchedTags?.length ? data.matchedTags : [data.matchedTag ?? range.tag];
             const info = { term: "", customPrefixes: [], categoryFilters: [], existingTags: promptTagSet(snapshot, this.settings.artistPrefix) };
             const items = this.dropdownRenderer.createDropdownItems(results, info, (event, result) => {
-                if (event.target.closest?.(".yp-tagforge-plus-wikiLink")) return;
+                if (event.target.closest?.(".yp-tagforge-plus-wikiLink, .yp-tagforge-plus-group-heading")) return;
                 if (this.element.value !== snapshot) return this.dropdownController.hide();
                 const candidate = String(result.value).trim().replace(/\s+/g, "_").toLowerCase();
                 const existing = [...snapshot.matchAll(/[^,\n]+/g)].find(match =>
@@ -147,18 +207,32 @@ export class PlusCompleter extends TagCompleter {
                 this.relatedRequest++;
                 this.dropdownController.hide();
             });
+            const headings = new Map();
             results.forEach((result, index) => {
+                if (characterGroups[result.group]) {
+                    if (result.group !== results[index - 1]?.group) {
+                        headings.set(items[index], mkEl("div.yp-tagforge-plus-group-heading", {
+                            textContent: localize(...characterGroups[result.group]),
+                        }));
+                    }
+                    if (result.evidence) items[index].append(mkEl("span.yp-tagforge-plus-pill",
+                        characterEvidence(result.evidence)));
+                    return;
+                }
                 items[index].append(mkEl("span.yp-tagforge-plus-pill", {
                     textContent: `${(result.similarity * 100).toFixed(2)}%`,
-                    title: matchedTags.length > 1 && result.sourceTag
+                    title: mode === "semantic"
+                        ? localize("Semantic ranking score based on wiki links, keywords and aliases.",
+                            "Оценка смысловой близости по вики-ссылкам, ключевым словам и псевдонимам.")
+                        : matchedTags.length > 1 && result.sourceTag
                         ? localize(`Jaccard similarity to ${result.sourceTag}.`, `Сходство по Жаккару с тегом ${result.sourceTag}.`)
                         : localize("Jaccard similarity based on shared posts. Ranking also accounts for tag frequency.",
                             "Сходство по Жаккару рассчитано по общим публикациям. Порядок также учитывает частоту тегов."),
                 }));
             });
             const status = results.length ? `· ${results.length}` : localize("No related tags found", "Связанные теги не найдены");
-            this.setRelatedHeading(range.tag, data.translate, status, matchedTags);
-            this.dropdownController.show(items, this.helper.getCursorOffset());
+            this.setRelatedHeading(range.tag, data.translate, status, matchedTags, data.sourceSites);
+            this.dropdownController.show(items, this.helper.getCursorOffset(), headings);
         } catch (error) {
             if (current()) {
                 this.relatedHeader.textContent = localize("Could not load related tags", "Не удалось загрузить связанные теги");

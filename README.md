@@ -74,6 +74,14 @@ Window height is automatic. Results that do not fit on screen remain available b
 
 ## Related tags
 
+Choose a mode under **Related tag selection**.
+
+### Semantic
+
+Ranking uses wiki links, character relationships, keywords and aliases from active dictionaries. The score measures semantic similarity. The first lookup builds `data/semantic_catalog.sqlite3`. Keep both bundled databases, `wiki_links.sqlite3` and `character_links.sqlite3`, built from the [Danbooru Wiki snapshot](https://huggingface.co/datasets/kierarkia/danbooru-wiki-2026).
+
+### Statistical (default)
+
 Related results are ranked by how often pairs occur together beyond what their individual frequencies would predict. The percentage shows Jaccard overlap. For a General tag, up to five related characters appear after the General results. Selecting a result adds it after the source tag. If it is already present, the existing text is selected instead of being inserted again.
 
 Related data covers Danbooru. Some artists, rare tags and e621-only tags have no related entries. The first lookup builds a local disk index at `data/related.sqlite3`; later lookups use that index. Changing the source CSV rebuilds it automatically.

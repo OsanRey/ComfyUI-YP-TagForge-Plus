@@ -236,6 +236,15 @@ export const settings = {
         defaultValue: true,
     }),
 
+    relatedAlgorithm: setting("relatedAlgorithm", "related", ["Related tag selection", "Режим подбора связанных тегов"], {
+        type: "combo",
+        defaultValue: "statistical",
+        options: () => [
+            { value: "statistical", text: localize("Statistical", "Статистический") },
+            { value: "semantic", text: localize("Semantic", "Семантический") },
+        ],
+    }),
+
     relatedCount: setting("relatedCount", "related", ["Maximum related tags", "Максимум связанных тегов"], {
         type: "slider",
         defaultValue: 20,

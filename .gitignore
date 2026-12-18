@@ -11,4 +11,5 @@ venv/
 Thumbs.db
 backups/
 data/related.sqlite3
+data/semantic_catalog.sqlite3
 data/*.sqlite3-*

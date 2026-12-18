@@ -74,6 +74,54 @@ async def main():
     assert data["results"][0]["translate"].strip() == "одежда большого размера", "alias translations must not replace canonical Danbooru translations"
     assert data["translate"].strip() == "рубашка большого размера"
     assert round(data["results"][0]["similarity"] * 100, 2) == 31.81
+    explicit = await related.related(Request({"tag": "oversized_shirt", "mode": "statistical"}))
+    assert json.loads(explicit.text) == data
+    assert (await related.related(Request({"tag": "shirt", "mode": "unknown"}))).status == 400
+    for tag, expected in {
+        "long_eyelashes": {"colored_eyelashes", "thick_eyelashes", "mismatched_eyelashes", "eyelash_ornament"},
+        "dress": {"sleeveless_dress", "nightgown"},
+        "rain": {"sun_shower", "umbrella"},
+        "yu-gi-oh!": {"duel_monster"},
+    }.items():
+        response = await related.related(Request({"tag": tag, "mode": "semantic", "limit": 20}))
+        assert response.status == 200
+        rows = json.loads(response.text)["results"]
+        names = [row["value"] for row in rows]
+        assert len(names) == len(set(names)) == 20 and tag not in names
+        assert expected <= set(names[:10]), (tag, names)
+        assert all(0 <= row["similarity"] <= 1 for row in rows)
+    print("Default and explicit statistical mode agree; semantic ranking passed on four topics")
+    async def character_tags(tag):
+        response = await related.related(Request({"tag": tag, "mode": "semantic"}))
+        assert response.status == 200
+        return [r["value"] for r in json.loads(response.text)["results"]]
+    gwen = await character_tags("gwen_tennyson")
+    assert {"ben_tennyson", "kevin_levin", "ben_10"} <= set(gwen) and len(gwen) <= 20
+    assert "raglan_sleeves" in gwen and "max_tennyson" not in gwen
+    assert not {"rosa_(pokemon)", "emiya_shirou", "uzaki_hana", "gwen"} & set(gwen)
+    assert await character_tags("gwen_(ben_10)") == gwen
+    assert await character_tags("gwen") == []
+    assert "sakura_miko_(school_uniform)" in (await character_tags("sakura_miko"))[:5]
+    async def character_rows(tag):
+        response = await related.related(Request({"tag": tag, "mode": "semantic"}))
+        return {r["value"]: r for r in json.loads(response.text)["results"]}
+    mahiro = await character_rows("oyama_mahiro")
+    assert all(r["group"] == "additional" for k,r in mahiro.items() if k in {"dual_persona", "genderswap_(mtf)"})
+    assert mahiro["oyama_mahiro_(male)"]["group"] == "variants"
+    assert mahiro["oyama_mihari"]["group"] == "relations"
+    assert mahiro["oyama_mihari"]["evidence"]["source"] == "wikiAndPosts"
+    assert sum(r["group"] == "relations" and r["categoryName"] == "Character"
+               for r in mahiro.values()) <= 5
+    assert mahiro["ahoge"]["group"] == "appearance"
+    assert mahiro["ahoge"]["evidence"]["source"] == "statistics"
+    assert mahiro["ahoge"]["evidence"]["soloMinimum"] > 0
+    assert (await character_rows("gwen_tennyson"))["orange_hair"]["evidence"]["source"] == "wiki"
+    nami = await character_rows("nami_(one_piece)")
+    for tag, source in [("clima-tact", "objectBoth"), ("log_pose", "objectStatistics")]:
+        assert nami[tag]["group"] == "objects" and nami[tag]["evidence"]["source"] == source
+    assert nami["shoulder_tattoo"]["group"] == "additional"
+    assert nami["shoulder_tattoo"]["evidence"]["source"] == "association"
+    assert (await character_rows("link"))["master_sword"]["group"] == "objects"
     print("Standalone search, artists, Russian translations, related-tag route: passed", round(time.monotonic()-start, 2), "seconds")
     import tempfile
     from unittest.mock import patch
